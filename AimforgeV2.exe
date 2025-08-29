@@ -1,0 +1,277 @@
+import pygame, random, math, json, os
+pygame.init()
+pygame.font.init()
+
+# --- Colors ---
+WHITE=(255,255,255); BLACK=(0,0,0); PINK=(255,182,193); DARK_GRAY=(30,30,30)
+RED=(255,0,0); GREEN=(0,255,0); BLUE=(0,0,255)
+
+# --- Fonts ---
+FONT=pygame.font.SysFont("Arial",20)
+TITLE_FONT=pygame.font.SysFont("Arial",28,bold=True)
+WATERMARK_FONT=pygame.font.SysFont("Arial",16)
+
+# --- Settings ---
+DEFAULT_SETTINGS={
+    "mouse_sensitivity":1.0,
+    "shoot_key":1,
+    "aim_in_key":3,
+    "mod_menu_key":pygame.K_INSERT,
+    "aim_assist":True,
+    "no_recoil":True,
+    "skeleton_esp":True,
+    "target_part":"head",
+    "aim_fov":150,
+    "player_fov":200,
+    "target_speed":2,
+    "target_size":15,
+    "crosshair_color":[0,0,255],
+    "resolution":[1200,700],
+    "target_visual":"ball",
+    "esp_r":0,
+    "esp_g":255,
+    "esp_b":0,
+    "gui_r":255,
+    "gui_g":182,
+    "gui_b":193,
+    "show_performance":False
+}
+
+if os.path.exists("settings.json"):
+    with open("settings.json","r") as f: settings=json.load(f)
+else: settings=DEFAULT_SETTINGS.copy()
+def save_settings():
+    with open("settings.json","w") as f: json.dump(settings,f,indent=4)
+
+# --- Screen ---
+WIDTH,HEIGHT=settings["resolution"]
+screen=pygame.display.set_mode((WIDTH,HEIGHT))
+pygame.display.set_caption("AimForge - Skits Trainer")
+CLOCK=pygame.time.Clock()
+
+# --- Crosshair ---
+crosshair_pos=[WIDTH//2,HEIGHT//2]
+
+# --- Targets ---
+NUM_TARGETS=3
+targets=[]
+for i in range(NUM_TARGETS):
+    targets.append({"pos":[200+i*300,HEIGHT//2],"alive":True,"speed":settings["target_speed"],"direction":1})
+
+# --- Skeleton ESP ---
+def get_skeleton_points(x,y):
+    return {"head":(x,y-20),"torso":(x,y),
+            "left_arm":(x-15,y-10),"right_arm":(x+15,y-10),
+            "left_leg":(x-10,y+25),"right_leg":(x+10,y+25)}
+def draw_skeleton(surface,points):
+    color=[settings["esp_r"],settings["esp_g"],settings["esp_b"]]
+    pygame.draw.circle(surface,color,points["head"],5)
+    pygame.draw.line(surface,color,points["head"],points["torso"],2)
+    pygame.draw.line(surface,color,points["torso"],points["left_arm"],2)
+    pygame.draw.line(surface,color,points["torso"],points["right_arm"],2)
+    pygame.draw.line(surface,color,points["torso"],points["left_leg"],2)
+    pygame.draw.line(surface,color,points["torso"],points["right_leg"],2)
+
+# --- GUI Elements ---
+class Button:
+    def __init__(self,x,y,w,h,text,setting_name=None,toggle=False,action=None):
+        self.rect=pygame.Rect(x,y,w,h); self.text=text
+        self.setting_name=setting_name; self.toggle=toggle; self.action=action
+    def draw(self,surf,color_bg,P_color_text=WHITE):
+        pygame.draw.rect(surf,color_bg,self.rect)
+        pygame.draw.rect(surf,P_color_text,self.rect,2)
+        surf.blit(FONT.render(self.text,True,P_color_text),(self.rect.x+5,self.rect.y+5))
+    def click(self,pos):
+        if self.rect.collidepoint(pos):
+            if self.toggle and self.setting_name: settings[self.setting_name]=not settings[self.setting_name]
+            if self.action: self.action()
+            save_settings()
+
+class Slider:
+    def __init__(self,x,y,w,h,min_val,max_val,setting_name):
+        self.rect=pygame.Rect(x,y,w,h); self.min_val=min_val; self.max_val=max_val
+        self.setting_name=setting_name; self.dragging=False
+    def draw(self,surf,color_bg,P_color_text=WHITE):
+        pygame.draw.rect(surf,color_bg,self.rect)
+        fill_width=int((settings[self.setting_name]-self.min_val)/(self.max_val-self.min_val)*self.rect.w)
+        pygame.draw.rect(surf,P_color_text,(self.rect.x,self.rect.y,fill_width,self.rect.h))
+        pygame.draw.rect(surf,P_color_text,self.rect,2)
+        surf.blit(FONT.render(f"{self.setting_name.upper()}: {int(settings[self.setting_name])}",True,P_color_text),(self.rect.x,self.rect.y-25))
+    def handle_event(self,event):
+        if event.type==pygame.MOUSEBUTTONDOWN:
+            if self.rect.collidepoint(event.pos): self.dragging=True
+        elif event.type==pygame.MOUSEBUTTONUP: self.dragging=False
+        elif event.type==pygame.MOUSEMOTION and self.dragging:
+            relative_x=max(0,min(event.pos[0]-self.rect.x,self.rect.w))
+            value=self.min_val+(relative_x/self.rect.w)*(self.max_val-self.min_val)
+            settings[self.setting_name]=round(value); save_settings()
+
+# --- Mod Menu ---
+menu_open=False; mod_menu_tab="Main"
+buttons_main=[Button(10,90,180,30,"Toggle Aimbot","aim_assist",toggle=True),
+              Button(10,130,180,30,"Toggle No Recoil","no_recoil",toggle=True),
+              Button(10,170,180,30,"Toggle Skeleton ESP","skeleton_esp",toggle=True)]
+sliders_main=[Slider(10,210,180,20,50,500,"aim_fov"),Slider(10,250,180,20,50,500,"player_fov"),
+              Slider(10,290,180,20,1,10,"target_speed"),Slider(10,330,180,20,5,50,"target_size"),
+              Slider(10,370,180,20,0,5,"mouse_sensitivity")]
+buttons_settings=[Button(10,90,180,30,"Show Performance","show_performance",toggle=True)]
+
+difficulty_buttons=[{"rect":pygame.Rect(960,70,210,40),"label":"Easy","speed":1},
+                    {"rect":pygame.Rect(960,120,210,40),"label":"Medium","speed":2},
+                    {"rect":pygame.Rect(960,170,210,40),"label":"Hard","speed":3},
+                    {"rect":pygame.Rect(960,220,210,40),"label":"Extreme","speed":5}]
+visual_button={"rect":pygame.Rect(960,270,210,40),"label":"Toggle Target Visual"}
+
+# --- Aimbot ---
+def apply_aimbot():
+    closest_target=None; min_dist=settings["aim_fov"]
+    for target in targets:
+        if target["alive"]:
+            dx=target["pos"][0]-crosshair_pos[0]; dy=target["pos"][1]-crosshair_pos[1]
+            dist=math.hypot(dx,dy)
+            if dist<min_dist: min_dist=dist; closest_target=target
+    if closest_target:
+        points=get_skeleton_points(*closest_target["pos"])
+        target_point=points.get(settings["target_part"],points["torso"])
+        crosshair_pos[0]+=(target_point[0]-crosshair_pos[0])*0.2
+        crosshair_pos[1]+=(target_point[1]-crosshair_pos[1])*0.2
+
+# --- Draw Mod Menu ---
+def draw_mod_menu():
+    global mod_menu_tab
+    pygame.draw.rect(screen,(settings["gui_r"],settings["gui_g"],settings["gui_b"]),(0,0,220,HEIGHT))
+    screen.blit(TITLE_FONT.render("Skits Trainer", True, BLACK),(10,10))
+    tab_main=pygame.Rect(10,50,100,30)
+    tab_settings=pygame.Rect(120,50,100,30)
+    pygame.draw.rect(screen,WHITE,tab_main if mod_menu_tab=="Main" else tab_settings)
+    screen.blit(FONT.render("Main",True,BLACK),(tab_main.x+20,tab_main.y+5))
+    screen.blit(FONT.render("Settings",True,BLACK),(tab_settings.x+10,tab_settings.y+5))
+    mouse_pos=pygame.mouse.get_pos()
+    mouse_click=pygame.mouse.get_pressed()[0]
+    if mouse_click:
+        if tab_main.collidepoint(mouse_pos): mod_menu_tab="Main"
+        if tab_settings.collidepoint(mouse_pos): mod_menu_tab="Settings"
+    if mod_menu_tab=="Main":
+        for btn in buttons_main: btn.draw(screen,DARK_GRAY)
+        for sld in sliders_main: sld.draw(screen,DARK_GRAY)
+    else:
+        for btn in buttons_settings: btn.draw(screen,DARK_GRAY)
+
+# --- Draw Training Board ---
+def draw_training_board():
+    pygame.draw.rect(screen,(settings["gui_r"],settings["gui_g"],settings["gui_b"]),(940,50,250,300))
+    screen.blit(FONT.render("Training Board",True,BLACK),(960,55))
+    mouse_pos=pygame.mouse.get_pos()
+    mouse_click=pygame.mouse.get_pressed()[0]
+    for btn in difficulty_buttons:
+        pygame.draw.rect(screen,PINK,btn["rect"])
+        pygame.draw.rect(screen,BLACK,btn["rect"],2)
+        screen.blit(FONT.render(btn["label"],True,BLACK),(btn["rect"].x+10,btn["rect"].y+10))
+        if mouse_click and btn["rect"].collidepoint(mouse_pos):
+            settings["target_speed"]=btn["speed"]
+            settings["target_size"]=15+btn["speed"]*5
+            save_settings()
+    pygame.draw.rect(screen,PINK,visual_button["rect"])
+    pygame.draw.rect(screen,BLACK,visual_button["rect"],2)
+    screen.blit(FONT.render(visual_button["label"],True,BLACK),(visual_button["rect"].x+10,visual_button["rect"].y+10))
+    if mouse_click and visual_button["rect"].collidepoint(mouse_pos):
+        settings["target_visual"]="ball" if settings["target_visual"]!="ball" else "skeleton"
+        save_settings()
+
+# --- Main Menu ---
+def main_menu():
+    menu_running=True
+    while menu_running:
+        screen.fill(WHITE)
+        screen.blit(TITLE_FONT.render("Skits Trainer", True, BLACK),(WIDTH//2 - 80,100))
+        start_btn = pygame.Rect(WIDTH//2 - 100,250,200,50)
+        settings_btn = pygame.Rect(WIDTH//2 - 100,320,200,50)
+        quit_btn = pygame.Rect(WIDTH//2 - 100,390,200,50)
+        pygame.draw.rect(screen,PINK,start_btn); pygame.draw.rect(screen,PINK,settings_btn); pygame.draw.rect(screen,PINK,quit_btn)
+        pygame.draw.rect(screen,BLACK,start_btn,2); pygame.draw.rect(screen,BLACK,settings_btn,2); pygame.draw.rect(screen,BLACK,quit_btn,2)
+        screen.blit(FONT.render("Start Training", True, WHITE),(start_btn.x+30,start_btn.y+10))
+        screen.blit(FONT.render("Settings", True, WHITE),(settings_btn.x+60,settings_btn.y+10))
+        screen.blit(FONT.render("Quit", True, WHITE),(quit_btn.x+70,quit_btn.y+10))
+        screen.blit(WATERMARK_FONT.render("Made by Skittsoo", True, BLACK),(10,5))
+        for event in pygame.event.get():
+            if event.type==pygame.QUIT: pygame.quit(); exit()
+            if event.type==pygame.MOUSEBUTTONDOWN:
+                if start_btn.collidepoint(event.pos): menu_running=False
+                if settings_btn.collidepoint(event.pos): global menu_open; menu_open=True; menu_running=False
+                if quit_btn.collidepoint(event.pos): pygame.quit(); exit()
+        pygame.display.flip()
+        CLOCK.tick(60)
+
+# --- Start ---
+main_menu()
+
+# --- Main Game Loop ---
+running=True
+while running:
+    screen.fill(WHITE)
+    mx,my=pygame.mouse.get_pos()
+    crosshair_pos[0]=mx*settings["mouse_sensitivity"]
+    crosshair_pos[1]=my*settings["mouse_sensitivity"]
+    mouse_pressed=pygame.mouse.get_pressed()
+    aiming=mouse_pressed[2]
+
+    for event in pygame.event.get():
+        if event.type==pygame.QUIT: running=False
+        if menu_open:
+            for sld in sliders_main: sld.handle_event(event)
+
+    if aiming and settings["aim_assist"]: apply_aimbot()
+
+    # Update targets
+    for target in targets:
+        if target["alive"]:
+            target["pos"][0]+=target["speed"]*target["direction"]
+            if target["pos"][0]<50 or target["pos"][0]>WIDTH-50: target["direction"]*=-1
+        else:
+            target["alive"]=True
+            target["pos"]=[random.randint(100,WIDTH-100),random.randint(100,HEIGHT-100)]
+
+    # Shooting
+    if mouse_pressed[0]:
+        for target in targets:
+            tx,ty=target["pos"]
+            if math.hypot(tx-crosshair_pos[0],ty-crosshair_pos[1])<settings["target_size"]:
+                target["alive"]=False
+
+    # Draw targets
+    for target in targets:
+        if target["alive"]:
+            x,y=target["pos"]
+            if settings["target_visual"]=="ball":
+                pygame.draw.circle(screen,RED,(int(x),int(y)),settings["target_size"])
+            else:
+                draw_skeleton(screen,get_skeleton_points(int(x),int(y)))
+            if settings["skeleton_esp"]: draw_skeleton(screen,get_skeleton_points(int(x),int(y)))
+
+    # Draw crosshair
+    pygame.draw.line(screen,RED,(crosshair_pos[0]-10,crosshair_pos[1]),(crosshair_pos[0]+10,crosshair_pos[1]),2)
+    pygame.draw.line(screen,RED,(crosshair_pos[0],crosshair_pos[1]-10),(crosshair_pos[0],crosshair_pos[1]+10),2)
+
+    # Watermarks
+    screen.blit(WATERMARK_FONT.render("Made by Skittsoo", True, BLACK),(10,5))
+
+    # Performance stats
+    if settings["show_performance"]:
+        fps_text=WATERMARK_FONT.render(f"FPS: {int(CLOCK.get_fps())}", True, BLACK)
+        screen.blit(fps_text,(WIDTH-80,5))
+
+    # Toggle Mod Menu
+    keys=pygame.key.get_pressed()
+    if keys[settings["mod_menu_key"]]:
+        menu_open=not menu_open
+        pygame.time.wait(200)  # Debounce
+
+    # Draw Mod Menu and Training Board
+    if menu_open:
+        draw_mod_menu()
+        draw_training_board()
+
+    pygame.display.flip()
+    CLOCK.tick(60)
+
+pygame.quit()
